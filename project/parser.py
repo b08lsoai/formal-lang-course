@@ -45,11 +45,10 @@ def program_to_tree(program: str) -> tuple[ParserRuleContext, bool]:
     """Parse the entire program, reporting lexer and parser errors as False."""
     errors = _ErrorListener()
     lexer = GraphQueryLexer(InputStream(program))
-    lexer.removeErrorListeners()
-    lexer.addErrorListener(errors)
     parser = GraphQueryParser(CommonTokenStream(lexer))
-    parser.removeErrorListeners()
-    parser.addErrorListener(errors)
+    for recognizer in (lexer, parser):
+        recognizer.removeErrorListeners()
+        recognizer.addErrorListener(errors)
     tree = parser.prog()
     return tree, not errors.has_errors
 
