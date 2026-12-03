@@ -34,11 +34,20 @@ class _NodeCounter(ParseTreeVisitor):
 
 class _ProgramWriter(ParseTreeListener):
     def __init__(self) -> None:
-        self.tokens: list[str] = []
+        self.parts: list[str] = []
+        self.position = 0
 
     def visitTerminal(self, node) -> None:
-        if node.symbol.type != Token.EOF:
-            self.tokens.append(node.getText())
+        token = node.symbol
+        if token.tokenIndex < 0:
+            return
+
+        # Restore skipped whitespace before each token, including the final EOF.
+        source = token.getInputStream()
+        self.parts.append(source.getText(self.position, token.start - 1))
+        if token.type != Token.EOF:
+            self.parts.append(node.getText())
+        self.position = token.stop + 1
 
 
 def program_to_tree(program: str) -> tuple[ParserRuleContext, bool]:
@@ -59,7 +68,7 @@ def nodes_count(tree: ParserRuleContext) -> int:
 
 
 def tree_to_program(tree: ParserRuleContext) -> str:
-    """Restore the program's tokens, separating them with spaces."""
+    """Restore the original program, including leading and trailing whitespace."""
     writer = _ProgramWriter()
     ParseTreeWalker.DEFAULT.walk(writer, tree)
-    return " ".join(writer.tokens)
+    return "".join(writer.parts)
