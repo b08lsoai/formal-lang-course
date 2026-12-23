@@ -29,7 +29,7 @@ regexp
     | regexp '|' regexp
     ;
 
-repetition_range: '[' NUM '..' NUM? ']';
+repetition_range: '[' NUM (dots='..' NUM?)? ']';
 
 select
     : v_filter? v_filter? 'return' VAR (',' VAR)?

@@ -98,3 +98,10 @@ def test_typing_program_rejects_syntax_error():
 
 def test_typing_program_accepts_forward_pattern_reference():
     assert typing_program('let p = "a" . q let q = "b" | "c"')
+
+
+@pytest.mark.parametrize("bounds", ["[0]", "[3]", "[3..]", "[3..5]"])
+def test_repetition_preserves_pattern_type(bounds):
+    tree = _parse(f'let p = "a" . p . "b" | "c" let q = p ^ {bounds}')
+
+    assert infer_types(tree)["q"] == Type.RSM
