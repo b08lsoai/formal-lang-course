@@ -67,11 +67,12 @@ def _is_pattern(expression: GraphQueryParser.ExprContext) -> bool:
     )
 
 
-class _TypeChecker(GraphQueryVisitor):
+class TypeChecker(GraphQueryVisitor):
     def __init__(self) -> None:
         self.types: dict[str, ValueType] = {}
+        self.references: dict[ParserRuleContext, _Definition] = {}
         self._definitions: dict[str, list[tuple[int, _Definition]]] = {}
-        self._cache: dict[ParserRuleContext, ValueType] = {}
+        self.definition_types: dict[ParserRuleContext, ValueType] = {}
         self._active: set[ParserRuleContext] = set()
         self._position = 0
         self._binding: GraphQueryParser.BindContext | None = None
@@ -90,8 +91,8 @@ class _TypeChecker(GraphQueryVisitor):
         return self.types
 
     def _resolve(self, position: int, definition: _Definition) -> ValueType:
-        if definition in self._cache:
-            return self._cache[definition]
+        if definition in self.definition_types:
+            return self.definition_types[definition]
         if definition in self._active:
             return Type.RSM
         if isinstance(definition, GraphQueryParser.DeclareContext):
@@ -102,7 +103,7 @@ class _TypeChecker(GraphQueryVisitor):
         self._active.add(definition)
         try:
             result = self.visit(definition.expr())
-            self._cache[definition] = result
+            self.definition_types[definition] = result
             return result
         finally:
             self._active.remove(definition)
@@ -114,6 +115,7 @@ class _TypeChecker(GraphQueryVisitor):
         definitions = self._definitions.get(name, [])
         for position, definition in reversed(definitions):
             if position < self._position:
+                self.references[context] = definition
                 return self._resolve(position, definition)
 
         # An unresolved name may denote this rule or a later grammar rule.
@@ -125,6 +127,7 @@ class _TypeChecker(GraphQueryVisitor):
                     ) and _is_pattern(definition.expr()):
                         result = self._resolve(position, definition)
                         if result in (Type.CHAR, Type.FA, Type.RSM):
+                            self.references[context] = definition
                             return result
                     break
         raise TypeInferenceError(context, f"Unknown variable '{name}'.")
@@ -232,7 +235,7 @@ def infer_types(tree: ParserRuleContext) -> dict[str, ValueType]:
     The input must be a complete, syntactically valid program tree. Recursive
     grammar rules are represented by RSMs; nonrecursive regular operations by FAs.
     """
-    return _TypeChecker().visit(tree)
+    return TypeChecker().visit(tree)
 
 
 def typing_program(program: str) -> bool:
