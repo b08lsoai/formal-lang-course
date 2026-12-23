@@ -1,34 +1,62 @@
-# Выбор алгоритмов для интерпретатора
+# Graph query interpreter
 
-В запросе `where u reachable from v` поиск начинается из `v`. Если в программе есть
-`for v in [1, 2]`, достаточно запустить поиск из двух вершин. При этом путь может
-проходить через любые вершины графа. Это основная причина выбора обоих алгоритмов.
+A query finds paths whose edge labels match the expression after `by`.
+In `u reachable from v`, the path starts at `v` and ends at `u`.
 
-## Регулярные запросы — MS-BFS
+```python
+from project.interpreter import exec_program
 
-[MS-BFS](../project/ms_bfs_rpq.py) одновременно обходит граф из заданных стартов
-и отслеживает состояние конечного автомата. Для каждого старта он хранит свои
-посещённые состояния, поэтому можно вернуть пары вершин. Тензорный алгоритм
-из задания 3 вычисляет замыкание всего произведения графа и автомата, даже
-если нужна достижимость всего из одной вершины.
+program = """
+    let g is graph
+    add edge (1, "a", 2) to g
+    add edge (2, "b", 3) to g
 
-В [эксперименте 5](../experiments/05_rpq/results/csv/sunflow.csv) на графе
-`sunflow` для запроса `assign assign` при 1% стартовых вершин и формате CSR
-MS-BFS занял в среднем 189 мс, тензорный алгоритм — 264 мс за 25 запусков каждого.
+    let p = "a" . "b"
+    let ends = for v in [1] return u where u reachable from v in g by p
+    let paths = return u,v where u reachable from v in g by p
+"""
 
-## Рекурсивные запросы — GLL
+assert exec_program(program) == {"ends": {3}, "paths": {(1, 3)}}
+```
 
-[Компилятор](../project/path_patterns.py) представляет рекурсивные правила
-в виде RSM. [GLL](../project/gll_cfpq.py) работает с этим автоматом напрямую.
-Он начинает разбор из выбранных вершин и переиспользует результаты, когда одно
-и то же правило вызывается из одной и той же вершины. В нашей реализации
-матричного CFPQ сначала вычисляется достижимость для всех пар, а фильтры
-применяются при выдаче ответа.
+Only assignments with a query on the right appear in the result. A single
+return variable gives a set of vertices. For two distinct variables, the
+interpreter returns pairs in `(source, target)` order, as in the course tests.
 
-Если нужны все пары, матричный алгоритм может оказаться быстрее. В
-[эксперименте 10](../experiments/10_cfpq/results/csv/algorithms.csv) на
-`scikit-learn` с запросом `prov_derivation` он занял в среднем 0,20 с против
-3,05 с у GLL. На `sunflow` с запросом `java_points_to` быстрее был GLL —
-14,49 с против 19,69 с. В этом эксперименте все вершины были стартовыми
-и финальными, а время GLL включало построение RSM. Влияние фильтров на GLL
-в нём не измерялось.
+## Checking and running a program
+
+| Input | Check types only | Check types and execute |
+| --- | --- | --- |
+| Source string | `typing_program(program)` returns a boolean | `exec_program(program)` returns the results |
+| Valid ANTLR tree | `infer_types(tree)` returns the final type of each name | `execute_tree(tree)` returns the results |
+
+Use [`program_to_tree(program)`](../project/parser.py) to get the tree and a
+syntax validity flag. Pass the tree to `infer_types` or `execute_tree` only
+when the flag is true.
+
+The [type checker](../project/type_inference.py) runs before the first graph
+update. For example, a vertex filter requires a set of integers. On a type
+error, `infer_types` raises `TypeInferenceError` with a line and column.
+Each reference points to a specific definition, so redefining a name leaves
+earlier patterns intact. Path rules can refer to each other recursively.
+
+The [interpreter](../project/interpreter.py) runs statements in order. Each
+query sees the graph at that point. Filters restrict the endpoints, so vertex
+2 in the example can still be an intermediate vertex. A vertex mentioned only
+in a filter counts as isolated for that query and can match an empty path.
+
+## Choosing the search algorithm
+
+The [pattern compiler](../project/path_patterns.py) selects the representation
+when a query runs. Both algorithms can limit the search to the specified starts.
+
+- **Regular patterns** use [MS-BFS](../project/ms_bfs_rpq.py). It tracks
+  reachability separately for each start, which gives the requested pairs
+  without computing the full transitive closure of the product graph.
+- **Recursive patterns** use [GLL](../project/gll_cfpq.py). It reads the
+  recursive state machine (RSM) directly and shares results when several
+  calls enter the same rule at the same vertex.
+
+For `p & q`, both patterns must accept the same sequence of labels. Two
+different paths between the same endpoints would not establish this.
+The type checker rejects intersections of two recursive patterns.
