@@ -51,8 +51,10 @@ class _Interpreter(GraphQueryVisitor):
     def visitEdge_expr(self, ctx: GraphQueryParser.Edge_exprContext):
         return tuple(self.visit(expr) for expr in ctx.expr())
 
-    def visitSet_expr(self, ctx: GraphQueryParser.Set_exprContext):
-        return frozenset(self.visit(expr) for expr in ctx.expr())
+    def visitSet_expr(self, ctx: GraphQueryParser.Set_exprContext) -> frozenset:
+        values = (self.visit(expr) for expr in ctx.expr())
+        # A query result must be hashable when used as a set element.
+        return frozenset(frozenset(v) if isinstance(v, set) else v for v in values)
 
     def visitAdd(self, ctx: GraphQueryParser.AddContext) -> None:
         graph = self.bindings[self.references[ctx]]

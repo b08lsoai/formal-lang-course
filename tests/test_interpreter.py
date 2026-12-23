@@ -51,3 +51,14 @@ def test_pattern_keeps_its_original_binding():
     """
 
     assert exec_program(program) == {"r": {2}}
+
+
+def test_query_result_as_set_element():
+    program = """
+        let g is graph
+        add edge (0, "a", 1) to g
+        let r = return u where u reachable from v in g by "a"
+        let nested = [r, [2]]
+    """
+
+    assert exec_program(program) == {"r": {1}}
