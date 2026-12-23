@@ -1,6 +1,6 @@
 grammar GraphQuery;
 
-// Saved Grammarinator examples may include a literal end marker.
+// Some test inputs end with the text <EOF> before the actual end of input.
 prog: stmt* END_MARKER? EOF;
 
 stmt: bind | add | remove | declare;
@@ -9,9 +9,9 @@ declare: 'let' VAR 'is' 'graph';
 
 bind: 'let' VAR '=' expr;
 
-remove: 'remove' ('vertex' | 'edge' | 'vertices') expr 'from' VAR;
+remove: 'remove' item=('vertex' | 'edge' | 'vertices') expr 'from' VAR;
 
-add: 'add' ('vertex' | 'edge') expr 'to' VAR;
+add: 'add' item=('vertex' | 'edge') expr 'to' VAR;
 
 expr: NUM | CHAR | VAR | edge_expr | set_expr | regexp | select;
 
@@ -24,16 +24,16 @@ regexp
     | VAR
     | '(' regexp ')'
     | regexp '^' repetition_range
-    | regexp '.' regexp
-    | regexp '&' regexp
-    | regexp '|' regexp
+    | regexp operator='.' regexp
+    | regexp operator='&' regexp
+    | regexp operator='|' regexp
     ;
 
-repetition_range: '[' NUM '..' NUM? ']';
+repetition_range: '[' NUM (dots='..' NUM?)? ']';
 
 select
-    : v_filter? v_filter? 'return' VAR (',' VAR)?
-      'where' VAR 'reachable' 'from' VAR 'in' VAR 'by' expr
+    : v_filter? v_filter? 'return' output+=VAR (',' output+=VAR)?
+      'where' destination=VAR 'reachable' 'from' origin=VAR 'in' network=VAR 'by' expr
     ;
 
 v_filter: 'for' VAR 'in' expr;
