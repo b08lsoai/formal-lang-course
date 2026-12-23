@@ -18,7 +18,8 @@ from constants import LABELS
 
 try:
     from project.matrix_cfpq import matrix_based_cfpq
-    from project.task12 import typing_program, exec_program
+    from project.type_inference import typing_program
+    from project.interpreter import exec_program
 except ImportError:
     pytestmark = pytest.mark.skip("Task 12 is not ready to test!")
 
