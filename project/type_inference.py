@@ -71,26 +71,22 @@ class TypeChecker(GraphQueryVisitor):
     def __init__(self) -> None:
         self.types: dict[str, ValueType] = {}
         self.references: dict[ParserRuleContext, _Definition] = {}
-        self._definitions: dict[str, list[tuple[int, _Definition]]] = {}
+        self._definitions: dict[str, list[_Definition]] = {}
         self.definition_types: dict[ParserRuleContext, ValueType] = {}
         self._active: set[ParserRuleContext] = set()
-        self._position = 0
         self._binding: GraphQueryParser.BindContext | None = None
-        self._locals: dict[str, ValueType] = {}
 
     def visitProg(self, ctx: GraphQueryParser.ProgContext) -> dict[str, ValueType]:
-        for position, statement in enumerate(ctx.stmt()):
+        for statement in ctx.stmt():
             definition = statement.bind() or statement.declare()
             if definition is not None:
                 name = definition.VAR().getText()
-                self._definitions.setdefault(name, []).append((position, definition))
+                self._definitions.setdefault(name, []).append(definition)
 
-        for position, statement in enumerate(ctx.stmt()):
-            self._position = position
-            self.visit(statement)
+        self.visitChildren(ctx)
         return self.types
 
-    def _resolve(self, position: int, definition: _Definition) -> ValueType:
+    def _resolve(self, definition: _Definition) -> ValueType:
         if definition in self.definition_types:
             return self.definition_types[definition]
         if definition in self._active:
@@ -98,8 +94,8 @@ class TypeChecker(GraphQueryVisitor):
         if isinstance(definition, GraphQueryParser.DeclareContext):
             return Type.GRAPH
 
-        previous = self._position, self._binding, self._locals
-        self._position, self._binding, self._locals = position, definition, {}
+        previous = self._binding
+        self._binding = definition
         self._active.add(definition)
         try:
             result = self.visit(definition.expr())
@@ -107,36 +103,33 @@ class TypeChecker(GraphQueryVisitor):
             return result
         finally:
             self._active.remove(definition)
-            self._position, self._binding, self._locals = previous
+            self._binding = previous
 
     def _lookup(self, name: str, context: ParserRuleContext) -> ValueType:
-        if name in self._locals:
-            return self._locals[name]
         definitions = self._definitions.get(name, [])
-        for position, definition in reversed(definitions):
-            if position < self._position:
+        statement = self._binding or context
+        for definition in reversed(definitions):
+            if definition.start.tokenIndex < statement.start.tokenIndex:
                 self.references[context] = definition
-                return self._resolve(position, definition)
+                return self._resolve(definition)
 
-        # An unresolved name may denote this rule or a later grammar rule.
-        if self._binding is not None and _is_pattern(self._binding.expr()):
-            for position, definition in definitions:
-                if position >= self._position:
-                    if isinstance(
-                        definition, GraphQueryParser.BindContext
-                    ) and _is_pattern(definition.expr()):
-                        result = self._resolve(position, definition)
-                        if result in (Type.CHAR, Type.FA, Type.RSM):
-                            self.references[context] = definition
-                            return result
-                    break
+        # Only path patterns can refer to themselves or to later rules.
+        if definitions and self._binding and _is_pattern(self._binding.expr()):
+            first = definitions[0]
+            if isinstance(first, GraphQueryParser.BindContext) and _is_pattern(
+                first.expr()
+            ):
+                kind = self._resolve(first)
+                if kind in (Type.CHAR, Type.FA, Type.RSM):
+                    self.references[context] = first
+                    return kind
         raise TypeInferenceError(context, f"Unknown variable '{name}'.")
 
     def visitDeclare(self, ctx: GraphQueryParser.DeclareContext) -> None:
         self.types[ctx.VAR().getText()] = Type.GRAPH
 
     def visitBind(self, ctx: GraphQueryParser.BindContext) -> None:
-        self.types[ctx.VAR().getText()] = self._resolve(self._position, ctx)
+        self.types[ctx.VAR().getText()] = self._resolve(ctx)
 
     def visitExpr(self, ctx: GraphQueryParser.ExprContext) -> ValueType:
         if ctx.NUM() is not None:
@@ -179,7 +172,7 @@ class TypeChecker(GraphQueryVisitor):
             return left
 
         right = _language_type(self.visit(operands[1]), operands[1])
-        if ctx.getChild(1).getText() == "&" and left == right == Type.RSM:
+        if ctx.operator.text == "&" and left == right == Type.RSM:
             raise TypeInferenceError(
                 ctx, "Intersection of two context-free patterns is not supported."
             )
@@ -197,9 +190,7 @@ class TypeChecker(GraphQueryVisitor):
     def _graph_update(self, ctx: ParserRuleContext) -> None:
         _require_type(self._lookup(ctx.VAR().getText(), ctx), Type.GRAPH, ctx)
         expected = {"vertex": Type.INT, "edge": Type.EDGE, "vertices": VERTEX_SET}
-        _require_type(
-            self.visit(ctx.expr()), expected[ctx.getChild(1).getText()], ctx.expr()
-        )
+        _require_type(self.visit(ctx.expr()), expected[ctx.item.text], ctx.expr())
 
     def visitAdd(self, ctx: GraphQueryParser.AddContext) -> None:
         self._graph_update(ctx)
@@ -207,26 +198,23 @@ class TypeChecker(GraphQueryVisitor):
     def visitRemove(self, ctx: GraphQueryParser.RemoveContext) -> None:
         self._graph_update(ctx)
 
-    def visitV_filter(self, ctx: GraphQueryParser.V_filterContext) -> None:
-        _require_type(self.visit(ctx.expr()), VERTEX_SET, ctx.expr())
-        self._locals[ctx.VAR().getText()] = Type.INT
-
     def visitSelect(self, ctx: GraphQueryParser.SelectContext) -> SetType:
-        previous = self._locals
-        self._locals = previous.copy()
-        try:
-            for vertex_filter in ctx.v_filter():
-                self.visit(vertex_filter)
-            names = [variable.getText() for variable in ctx.VAR()]
-            returned, (target, source, graph) = names[:-3], names[-3:]
-            self._locals[target] = self._locals[source] = Type.INT
-            _require_type(self._lookup(graph, ctx), Type.GRAPH, ctx)
-            _language_type(self.visit(ctx.expr()), ctx.expr())
-            for name in returned:
-                _require_type(self._lookup(name, ctx), Type.INT, ctx)
-            return VERTEX_SET if len(returned) == 1 else PAIR_SET
-        finally:
-            self._locals = previous
+        endpoints = {ctx.origin.text, ctx.destination.text}
+        for token in ctx.output:
+            if token.text not in endpoints:
+                raise TypeInferenceError(ctx, f"Unknown result vertex '{token.text}'.")
+        for restriction in ctx.v_filter():
+            name = restriction.VAR().getText()
+            if name not in endpoints:
+                raise TypeInferenceError(
+                    restriction, f"Unknown filter vertex '{name}'."
+                )
+            expr = restriction.expr()
+            _require_type(self.visit(expr), VERTEX_SET, expr)
+
+        _require_type(self._lookup(ctx.network.text, ctx), Type.GRAPH, ctx)
+        _language_type(self.visit(ctx.expr()), ctx.expr())
+        return VERTEX_SET if len(ctx.output) == 1 else PAIR_SET
 
 
 def infer_types(tree: ParserRuleContext) -> dict[str, ValueType]:
